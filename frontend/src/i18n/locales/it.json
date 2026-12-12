@@ -1016,7 +1016,7 @@
         "connect": "Collega {provider}",
         "reconnect": "Ricollega {provider}",
         "reconnectHint": "Le credenziali {provider} salvate sono mancanti o non è stato possibile aggiornarle — ricollega l'account.",
-        "connected": "Collegato a {provider}.",
+        "connected": "Collegato a {provider}. Salva la libreria per memorizzare la connessione.",
         "failed": "Impossibile collegarsi: {message}",
         "instructions": "Apri {verificationUrl} e inserisci il codice {userCode} per autorizzare questa istanza di Songhive.",
         "waiting": "In attesa di autorizzazione… ({seconds}s rimanenti)",

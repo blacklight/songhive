@@ -1664,6 +1664,26 @@ and single-track ACLs stay consistent. `PATCH /api/v1/libraries/{id}` on an
 external-backed library propagates the same way. Non-admin propagation only
 touches tracks the caller owns, mirroring album visibility propagation.
 
+Visibility also governs discoverability in the `/libraries` index: private
+user-scoped external libraries stay out of everyone else's browse, while a
+`local`/`public` one is listed like any other library of the same
+visibility (family-instance sharing). Admin-scope libraries appear only
+when opted into the index (`include_in_library_index`), or through the
+admin-only `include_external=true` moderation view.
+
+Note that visibility and playback are separate gates for the streaming
+providers: TIDAL and YouTube additionally enforce the instance-level
+`external_libraries.<provider>.stream_policy` (`owner` by default — only
+the library owner streams the account's bytes; `listener_account` streams
+through the listener's own connected account; `anyone` admits any
+authenticated local user through the owner's session). Jellyfin and the
+file-backed providers have no stream policy: visibility alone decides.
+
+The device-auth connect flow (TIDAL/YouTube) merges the granted credential
+fragment into the form and requires an explicit Save, exactly like the
+OAuth redirect flow — nothing is persisted behind the user's back, so a
+visibility or name chosen in the form is what gets stored.
+
 Because API responses redact secret-bearing config keys to `"<redacted>"`,
 both PATCH routes run submitted configs through
 `_merge_config_preserving_redacted`: any key still carrying the sentinel is

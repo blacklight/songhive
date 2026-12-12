@@ -1016,7 +1016,7 @@
         "connect": "Connect {provider}",
         "reconnect": "Reconnect {provider}",
         "reconnectHint": "The saved {provider} credentials are missing or could not be refreshed — reconnect the account.",
-        "connected": "Connected to {provider}.",
+        "connected": "Connected to {provider}. Save the library to store the connection.",
         "failed": "Could not connect: {message}",
         "instructions": "Open {verificationUrl} and enter the code {userCode} to authorize this Songhive instance.",
         "waiting": "Waiting for authorization… ({seconds}s left)",

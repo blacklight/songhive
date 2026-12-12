@@ -1016,7 +1016,7 @@
         "connect": "Conectar {provider}",
         "reconnect": "Volver a conectar {provider}",
         "reconnectHint": "Las credenciales guardadas de {provider} faltan o no se pudieron renovar — vuelve a conectar la cuenta.",
-        "connected": "Conectado a {provider}.",
+        "connected": "Conectado a {provider}. Guarda la biblioteca para almacenar la conexión.",
         "failed": "No se pudo conectar: {message}",
         "instructions": "Abre {verificationUrl} e introduce el código {userCode} para autorizar esta instancia de Songhive.",
         "waiting": "Esperando autorización… ({seconds} s restantes)",

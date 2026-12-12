@@ -1343,22 +1343,22 @@ describe("ExternalLibraryEditView", () => {
     expect(document.body.textContent).toContain("ABCD-EFGH");
     expect(document.body.textContent).toContain("https://link.tidal.com");
 
-    // Grant → config merged and the library submitted.
+    // Grant → config merged into the form; nothing is submitted until the
+    // user saves explicitly (matching the OAuth flow, so a visibility or
+    // name chosen in the form is not persisted behind their back).
     onUpdate?.({
       status: "granted",
       granted: { config: { access_token: "tok-1", user_id: "42" } },
     });
     await flushPromises();
 
-    expect(externalLibrariesApi.createUserExternalLibrary).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider_type: "tidal",
-        config: expect.objectContaining({
-          access_token: "tok-1",
-          user_id: "42",
-        }),
-      }),
-    );
+    expect(
+      externalLibrariesApi.createUserExternalLibrary,
+    ).not.toHaveBeenCalled();
+    const vm = wrapper.vm as unknown as {
+      providerConfig: Record<string, unknown>;
+    };
+    expect(vm.providerConfig.access_token).toBe("tok-1");
   });
 
   it("completes the PKCE flow from a pasted redirect URL", async () => {
@@ -1456,12 +1456,15 @@ describe("ExternalLibraryEditView", () => {
       "pkce-state-1",
       "https://songhive.example/cb?code=abc",
     );
-    expect(externalLibrariesApi.createUserExternalLibrary).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider_type: "tidal",
-        config: expect.objectContaining({ access_token: "pkce-tok" }),
-      }),
-    );
+    // The granted config is merged into the form, not submitted — saving is
+    // explicit, matching the OAuth flow.
+    expect(
+      externalLibrariesApi.createUserExternalLibrary,
+    ).not.toHaveBeenCalled();
+    const vm = wrapper.vm as unknown as {
+      providerConfig: Record<string, unknown>;
+    };
+    expect(vm.providerConfig.access_token).toBe("pkce-tok");
   });
 
   it("shows an error when the provider returns an OAuth error", async () => {

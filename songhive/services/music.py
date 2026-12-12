@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..federation import doc_cache
+from ..models._enums import Visibility
 from ..models.album import Album
 from ..models.artist import Artist
 from ..models.artist_credit import joined_artist_credit  # noqa: F401  (re-exported for callers)
@@ -1351,11 +1352,20 @@ async def list_libraries(
     if query:
         stmt = stmt.where(or_(ilike_contains(Library.name, query), ilike_contains(Library.description, query)))
     if not include_external:
+        # User-scoped external libraries are hidden from the index unless
+        # their owner made them visible: a private provider library stays
+        # out of everyone else's browse, while a local/public one behaves
+        # like any other library of the same visibility (the ACL filter
+        # below governs per-requester access). Admin-scope libraries only
+        # appear when explicitly flagged into the index.
         stmt = stmt.where(
             ~exists().where(
                 ExternalLibrary.library_id == Library.id,
                 or_(
-                    ExternalLibrary.scope == "user",
+                    and_(
+                        ExternalLibrary.scope == "user",
+                        Library.visibility == Visibility.PRIVATE.value,
+                    ),
                     and_(
                         ExternalLibrary.scope == "admin",
                         ExternalLibrary.include_in_library_index == false(),
@@ -1389,11 +1399,16 @@ async def count_libraries(
     if query:
         stmt = stmt.where(or_(ilike_contains(Library.name, query), ilike_contains(Library.description, query)))
     if not include_external:
+        # See ``list_libraries``: only private user-scoped external libraries
+        # (and unflagged admin-scope ones) stay out of the index.
         stmt = stmt.where(
             ~exists().where(
                 ExternalLibrary.library_id == Library.id,
                 or_(
-                    ExternalLibrary.scope == "user",
+                    and_(
+                        ExternalLibrary.scope == "user",
+                        Library.visibility == Visibility.PRIVATE.value,
+                    ),
                     and_(
                         ExternalLibrary.scope == "admin",
                         ExternalLibrary.include_in_library_index == false(),

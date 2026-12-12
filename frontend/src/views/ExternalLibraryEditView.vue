@@ -627,7 +627,6 @@ async function onDeviceAuthGranted(result: {
       provider: providerLabel.value,
     }),
   });
-  await onSubmit();
 }
 
 async function onConnectDeviceAuth() {

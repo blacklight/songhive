@@ -1016,7 +1016,7 @@
         "connect": "ربط {provider}",
         "reconnect": "إعادة ربط {provider}",
         "reconnectHint": "بيانات اعتماد {provider} المحفوظة مفقودة أو تعذر تحديثها — أعد ربط الحساب.",
-        "connected": "تم الربط مع {provider}.",
+        "connected": "تم الربط مع {provider}. احفظ المكتبة لتخزين الاتصال.",
         "failed": "تعذر الربط: {message}",
         "instructions": "افتح {verificationUrl} وأدخل الرمز {userCode} لتخويل خادم Songhive هذا.",
         "waiting": "بانتظار التخويل… (تبقى {seconds} ث)",

@@ -368,15 +368,64 @@ async def _make_external_library(
 
 
 @pytest.mark.asyncio
-async def test_libraries_exclude_user_external_libraries(client, regular_user, db_session, auth_headers):
-    """GET /libraries omits libraries attached to user-scoped external libraries."""
-    library, _ = await _make_external_library(db_session, regular_user, scope="user")
+async def test_libraries_exclude_private_user_external_libraries(client, regular_user, db_session, auth_headers):
+    """GET /libraries omits private user-scoped external libraries."""
+    library, _ = await _make_external_library(
+        db_session, regular_user, scope="user", visibility=Visibility.PRIVATE.value
+    )
 
     response = client.get("/api/v1/libraries", headers=auth_headers(regular_user))
     assert response.status_code == 200
     data = response.json()
     ids = {item["id"] for item in data}
     assert str(library.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_libraries_include_local_user_external_libraries(client, regular_user, db_session, auth_headers):
+    """A local user-scoped external library is listed for other authenticated users."""
+    library, _ = await _make_external_library(db_session, regular_user, scope="user", visibility=Visibility.LOCAL.value)
+
+    # The owner sees it.
+    response = client.get("/api/v1/libraries", headers=auth_headers(regular_user))
+    assert response.status_code == 200
+    ids = {item["id"] for item in response.json()}
+    assert str(library.id) in ids
+
+    # Another authenticated user sees it too (family-instance sharing).
+    other = User(
+        username="other-lib-user",
+        email="other-lib-user@example.com",
+        password_hash="x" * 60,
+        role="user",
+        is_active=True,
+    )
+    db_session.add(other)
+    await db_session.commit()
+    other_headers = auth_headers(other)
+    response = client.get("/api/v1/libraries", headers=other_headers)
+    assert response.status_code == 200
+    ids = {item["id"] for item in response.json()}
+    assert str(library.id) in ids
+
+    # Anonymous requesters do not see local libraries.
+    response = client.get("/api/v1/libraries")
+    assert response.status_code == 200
+    ids = {item["id"] for item in response.json()}
+    assert str(library.id) not in ids
+
+
+@pytest.mark.asyncio
+async def test_libraries_include_public_user_external_libraries(client, regular_user, db_session, auth_headers):
+    """A public user-scoped external library is listed for everyone."""
+    library, _ = await _make_external_library(
+        db_session, regular_user, scope="user", visibility=Visibility.PUBLIC.value
+    )
+
+    response = client.get("/api/v1/libraries")
+    assert response.status_code == 200
+    ids = {item["id"] for item in response.json()}
+    assert str(library.id) in ids
 
 
 @pytest.mark.asyncio
