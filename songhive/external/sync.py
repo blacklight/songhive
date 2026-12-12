@@ -69,6 +69,9 @@ class RunCounters:
         self.tracks_tombstoned: int = 0
         self.tracks_missing: int = 0
         self.tracks_failed: int = 0
+        # Items attached to a Track another library already materialized
+        # (cross-library deduplication); persisted in ``run.details``.
+        self.tracks_shared: int = 0
         self.enrich_queue: set[str] = set()
         # Entity-import counters (entity-backed providers only); persisted in
         # ``ExternalSyncRun.details["entities"]`` rather than new columns.
@@ -499,6 +502,15 @@ async def _process_item(
         track = await _find_track_by_musicbrainz(session, metadata.musicbrainz_id)
         if track is not None:
             external_track.track_id = str(track.id)
+    if track is None:
+        # Cross-library content dedup: another library's file-backed
+        # reference already materialized this exact audio (same sha256).
+        # Attach to its Track so both accounts share one row.
+        shared = await _find_shared_file_track(session, sha256, str(external_library.id))
+        if shared is not None:
+            external_track.track_id = str(shared.id)
+            track = shared
+            counters.tracks_shared += 1
     decision = await _apply_metadata(
         session,
         track,
@@ -509,6 +521,10 @@ async def _process_item(
     )
 
     track = await _load_existing_track(session, external_track)
+    if track is not None:
+        # Re-link a shared track whose album row went away while it survived
+        # (the metadata rewrite path re-resolves the album on its own).
+        await _heal_track_album(session, track, metadata, counters)
     if (
         track is not None
         and track.musicbrainz_enriched_at is None
@@ -855,6 +871,64 @@ async def _track_has_local_backing(session: AsyncSession, track: Track) -> bool:
     return result.scalar_one_or_none() is not None
 
 
+async def _find_shared_entity_track(
+    session: AsyncSession,
+    provider_type: str,
+    provider_key: str,
+) -> Optional[Track]:
+    """Find a Track another library already materialized for the same provider entity.
+
+    Provider entity ids are global per provider type — the same identity the
+    ``provider_catalog_entries`` cache is keyed by — so when a second user's
+    library lists an object this instance already materialized, its sync
+    attaches to the existing ``Track`` instead of creating a duplicate row.
+    Both accounts then share one entity: plays, favorites, edits and any
+    other activity land on the same record. Preference: active references
+    first, then the most recently seen one.
+    """
+    result = await session.execute(
+        _lean(select(Track))
+        .join(ExternalItem, ExternalItem.track_id == Track.id)
+        .join(ExternalLibrary, ExternalItem.external_library_id == ExternalLibrary.id)
+        .where(
+            ExternalItem.kind == "track",
+            ExternalItem.provider_key == provider_key,
+            ExternalLibrary.provider_type == provider_type,
+        )
+        .order_by((ExternalItem.state != "active").asc(), ExternalItem.last_seen_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def _find_shared_file_track(
+    session: AsyncSession,
+    sha256: str,
+    external_library_id: str,
+) -> Optional[Track]:
+    """Find a Track another library's file-backed reference already materialized.
+
+    File-backed items are deduplicated by content: identical bytes are the
+    same recording no matter which account or storage (SFTP, Dropbox,
+    S3, WebDAV, Google Drive, …) holds them or where on it. Local
+    ``StoredFile`` copies never reach here — they shadow the reference
+    earlier in ``_process_item``.
+    """
+    result = await session.execute(
+        _lean(select(Track))
+        .join(ExternalTrack, ExternalTrack.track_id == Track.id)
+        .where(
+            ExternalTrack.sha256 == sha256,
+            ExternalTrack.state == "active",
+            ExternalTrack.track_id.isnot(None),
+            ExternalTrack.external_library_id != external_library_id,
+        )
+        .order_by(ExternalTrack.last_seen_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
 async def _find_entity_artist(
     session: AsyncSession,
     name: str,
@@ -914,6 +988,49 @@ async def _heal_entity_track_artist(
     )
     _queue_artist_image(counters, str(artist.id), metadata.artist_provider_key)
     _entity_bump(counters, "track_artists_healed")
+
+
+async def _heal_track_album(
+    session: AsyncSession,
+    track: Track,
+    metadata: ExternalTrackMetadata,
+    counters: RunCounters,
+    *,
+    match_musicbrainz: bool = False,
+) -> None:
+    """
+    Re-link a track that lost its album association.
+
+    A cross-library shared track can outlive the album row its first
+    materialization created (e.g. that account was recursively deleted and
+    the album went with it): the surviving references keep the track alive,
+    but nothing re-linked the album and immutable/unchanged sync paths never
+    re-resolve it. Re-resolve from the provider metadata on the next sync —
+    a no-op for tracks that still have an album or whose metadata carries
+    none.
+    """
+    if track.album_id is not None or not metadata.album:
+        return
+    album_artist = await _find_entity_artist(
+        session,
+        metadata.album_artist or metadata.artist or "Unknown Artist",
+        musicbrainz_id=None,
+        match_musicbrainz=False,
+    )
+    album = await _find_entity_album(
+        session,
+        title=metadata.album,
+        artist_id=str(album_artist.id),
+        year=metadata.release_year,
+        owner_id=track.owner_id,
+        visibility=track.visibility,
+        musicbrainz_id=(metadata.provider_ids or {}).get("MusicBrainzAlbum"),
+        match_musicbrainz=match_musicbrainz,
+    )
+    if metadata.cover_url and not album.cover_url:
+        album.cover_url = metadata.cover_url
+    track.album_id = str(album.id)
+    _entity_bump(counters, "track_albums_healed")
 
 
 async def _find_entity_album(
@@ -984,7 +1101,9 @@ async def _apply_entity_track(
 
     if track is not None:
         # Heal albums that were created coverless before track-derived covers
-        # were applied (immutable/unchanged tracks never re-resolve the album).
+        # were applied (immutable/unchanged tracks never re-resolve the album),
+        # and re-link tracks whose album row went away while they survived.
+        await _heal_track_album(session, track, metadata, counters, match_musicbrainz=match_musicbrainz)
         await _fill_album_cover(session, track.album_id, metadata.cover_url)
         _queue_artist_image(counters, track.artist_id, metadata.artist_provider_key)
 
@@ -1055,6 +1174,16 @@ async def _apply_entity_track(
         if track is not None:
             matched_local = await _track_has_local_backing(session, track)
 
+    matched_shared = False
+    if track is None:
+        # Cross-library dedup: another library on this instance already
+        # materialized the same provider entity. Reuse its Track so both
+        # accounts share one row instead of duplicating it.
+        track = await _find_shared_entity_track(session, external_library.provider_type, item.provider_key)
+        matched_shared = track is not None
+        if matched_shared:
+            _entity_bump(counters, "tracks_shared")
+
     if track is None:
         artist = await _find_entity_artist(
             session,
@@ -1109,10 +1238,13 @@ async def _apply_entity_track(
         await session.flush()
         await set_track_artist(session, track, artist, extra_artists)
         _entity_bump(counters, "tracks_created")
-    elif immutable or matched_local:
+    elif immutable or matched_local or matched_shared:
         # ISRC/MusicBrainz-dedup link onto an immutable provider or a locally
-        # backed track: attach the provider reference without rewriting the
-        # existing local metadata — local files stay authoritative.
+        # backed track, or a cross-library shared entity: attach the provider
+        # reference without rewriting the existing local metadata — local
+        # files stay authoritative and shared rows keep their first
+        # materialization's metadata.
+        await _heal_track_album(session, track, metadata, counters, match_musicbrainz=match_musicbrainz)
         await _fill_album_cover(session, track.album_id, metadata.cover_url)
         _queue_artist_image(counters, track.artist_id, metadata.artist_provider_key)
     else:
@@ -1954,6 +2086,7 @@ async def sync_external_library(
         run.details = {
             "capabilities": external_library.capabilities,
             "entities": counters.entity_counts,
+            "tracks_shared": counters.tracks_shared,
         }
 
         external_library.last_sync_completed_at = run.completed_at

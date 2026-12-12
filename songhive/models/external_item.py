@@ -48,6 +48,13 @@ class ExternalItem(Base):
             "external_library_id",
             "state",
         ),
+        # Cross-library deduplication matches incoming provider items against
+        # any library's reference by (kind, provider_key).
+        Index(
+            "ix_external_items_provider_key",
+            "kind",
+            "provider_key",
+        ),
     )
 
     external_library_id: Mapped[str] = mapped_column(

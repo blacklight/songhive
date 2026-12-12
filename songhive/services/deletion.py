@@ -276,12 +276,16 @@ async def delete_tracks_bulk(
     track_ids: List[str],
     *,
     user: Optional[User] = None,
+    check_manage: bool = True,
 ) -> tuple[List[UnpublishInfo], List[str]]:
     """Delete several tracks after pre-checking existence and manageability.
 
     This prevents partial deletes: if any track does not exist or cannot be
     managed by the caller, no rows are changed and a ``DeletionError`` is
-    raised before the first track is removed.
+    raised before the first track is removed. Pass ``check_manage=False``
+    for internal callers that already authorized the operation at a higher
+    level (e.g. external-library deletion, where exclusively referenced
+    tracks belong to the library being removed).
     """
     result = await session.execute(
         select(Track).options(selectinload(Track.artist), selectinload(Track.audio_file)).where(Track.id.in_(track_ids))
@@ -293,7 +297,7 @@ async def delete_tracks_bulk(
         track = track_map.get(track_id)
         if track is None:
             raise DeletionError("Track not found", 404)
-        if not await can_manage(session, user, "track", track_id):
+        if check_manage and not await can_manage(session, user, "track", track_id):
             raise DeletionError("Cannot delete track", 403)
         tracks.append(track)
 
@@ -640,6 +644,43 @@ async def delete_library(
     return deletion
 
 
+async def _externally_shared_track_ids(
+    session: AsyncSession,
+    track_ids: List[str],
+    exclude_library_ids: set,
+) -> set:
+    """Return the subset of ``track_ids`` actively referenced by other external libraries.
+
+    Cross-library deduplication means one ``Track`` can carry references from
+    several libraries (entity-backed ``ExternalItem`` rows or file-backed
+    ``ExternalTrack`` rows). Such tracks must survive the deletion of one
+    library (or of the user owning some libraries) while any other library's
+    active reference remains. ``exclude_library_ids`` lists the external
+    libraries whose references do not count (the ones going away).
+    """
+    if not track_ids:
+        return set()
+    shared: set = set()
+    result = await session.execute(
+        select(ExternalTrack.track_id).where(
+            ExternalTrack.track_id.in_(track_ids),
+            ExternalTrack.external_library_id.not_in(exclude_library_ids),
+            ExternalTrack.state == "active",
+        )
+    )
+    shared.update(str(row) for row in result.scalars().all() if row is not None)
+    result = await session.execute(
+        select(ExternalItem.track_id).where(
+            ExternalItem.track_id.in_(track_ids),
+            ExternalItem.kind == "track",
+            ExternalItem.external_library_id.not_in(exclude_library_ids),
+            ExternalItem.state == "active",
+        )
+    )
+    shared.update(str(row) for row in result.scalars().all() if row is not None)
+    return shared
+
+
 async def delete_external_library(
     session: AsyncSession,
     storage: StorageService,
@@ -652,7 +693,9 @@ async def delete_external_library(
 
     The linked Songhive tracks are removed first so their dependent rows
     (playlist entries, library associations) and any empty albums/artists are
-    cleaned up. ``ExternalSyncRun`` and ``ExternalTrack`` rows are then
+    cleaned up. Tracks that another library still actively references
+    (cross-library deduplication) are kept — only this library's membership
+    rows are dropped. ``ExternalSyncRun`` and ``ExternalTrack`` rows are then
     removed explicitly for databases that do not enforce ON DELETE CASCADE
     (e.g. test SQLite). The underlying ``Library`` is deleted only when it
     contains no remaining tracks, preserving existing libraries that were
@@ -680,8 +723,26 @@ async def delete_external_library(
 
     unpublish: List[UnpublishInfo] = []
     if track_ids:
-        ups, _ = await delete_tracks_bulk(session, storage, track_ids, user=user)
-        unpublish.extend(ups)
+        shared_ids = await _externally_shared_track_ids(session, track_ids, {external_library_id})
+        exclusive_ids = [track_id for track_id in track_ids if track_id not in shared_ids]
+        if shared_ids:
+            # Shared tracks survive: another library still actively
+            # references them. Only this library's membership rows go away.
+            await session.execute(
+                delete(LibraryTrack).where(
+                    LibraryTrack.library_id == library_id,
+                    LibraryTrack.track_id.in_(shared_ids),
+                )
+            )
+        if exclusive_ids:
+            ups, _ = await delete_tracks_bulk(
+                session,
+                storage,
+                exclusive_ids,
+                user=user,
+                check_manage=False,
+            )
+            unpublish.extend(ups)
 
     # Provider-owned playlists disappear with the library.
     playlist_result = await session.execute(

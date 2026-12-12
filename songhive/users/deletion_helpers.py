@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models.album import Album
 from ..models.api_token import ApiToken
 from ..models.audit_log import AuditLog
+from ..models.external_library import ExternalLibrary
 from ..models.favorite import Favorite
 from ..models.history import ListeningHistory
 from ..models.invite import Invite
@@ -143,6 +144,23 @@ async def delete_user_content(
     """Cascade-delete a user's content; returns unpublish records."""
     unpublish: List[deletion.UnpublishInfo] = []
 
+    # External libraries the user owns — their references do not count as
+    # "shared" when deciding which tracks survive content deletion.
+    owned_external_library_ids = set(
+        (
+            await session.execute(
+                select(ExternalLibrary.id).where(
+                    or_(
+                        ExternalLibrary.created_by_id == user.id,
+                        ExternalLibrary.library_id.in_(select(Library.id).where(Library.owner_id == user.id)),
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
     # Remove the user's radios first; they reference the user directly.
     await session.execute(delete(Radio).where(Radio.owner_id == user.id))
 
@@ -165,16 +183,26 @@ async def delete_user_content(
             if exc.status_code != 404:
                 raise
 
-    # Delete all tracks owned by the user.
+    # Delete all tracks owned by the user — except cross-library
+    # deduplicated ones that another user's external library still actively
+    # references: those survive (ownerless once ``remove_user_references``
+    # nulls ``owner_id``) so the other accounts keep their shared entity.
     track_ids = list((await session.execute(select(Track.id).where(Track.owner_id == user.id))).scalars().all())
     if track_ids:
-        track_unpublish, _ = await deletion.delete_tracks_bulk(
+        shared_ids = await deletion._externally_shared_track_ids(
             session,
-            storage,
             [str(track_id) for track_id in track_ids],
-            user=user,
+            owned_external_library_ids,
         )
-        unpublish.extend(track_unpublish)
+        exclusive_ids = [str(track_id) for track_id in track_ids if str(track_id) not in shared_ids]
+        if exclusive_ids:
+            track_unpublish, _ = await deletion.delete_tracks_bulk(
+                session,
+                storage,
+                exclusive_ids,
+                user=user,
+            )
+            unpublish.extend(track_unpublish)
 
     # Delete any remaining albums owned by the user.
     album_ids = list((await session.execute(select(Album.id).where(Album.owner_id == user.id))).scalars().all())

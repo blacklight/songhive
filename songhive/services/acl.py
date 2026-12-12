@@ -105,7 +105,16 @@ def _list_access_predicate(model, user: Optional[User], item_type: str):
             ShareGrant.item_type == "library",
             ShareGrant.user_id == user.id,
         )
-        predicate = or_(predicate, album_share, playlist_share, library_share)
+        # Tracks in a library the user owns are listable even when the track
+        # row is owned by another account — cross-library deduplication puts
+        # one shared Track row in every connected account's library, and
+        # single-item access already grants it via ``_track_derived_access``.
+        library_membership = exists().where(
+            LibraryTrack.track_id == model.id,
+            LibraryTrack.library_id == Library.id,
+            Library.owner_id == user.id,
+        )
+        predicate = or_(predicate, album_share, playlist_share, library_share, library_membership)
     return predicate
 
 

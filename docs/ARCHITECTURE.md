@@ -1002,6 +1002,48 @@ bytes stay remote: at playback/download time the provider resolves the item
 into a stream that Songhive proxies, so provider credentials never reach the
 client (`safe_to_redirect = False`).
 
+#### Cross-library track deduplication
+
+Provider identity is instance-wide, not per-account: a TIDAL/YouTube/Jellyfin
+item id names the same catalog object no matter which subscriber's library
+listed it, and identical audio bytes are the same recording no matter which
+storage holds them. Sync therefore deduplicates tracks across libraries:
+
+- *Entity-backed providers* match incoming items against `ExternalItem` rows
+  from **any** library by `(provider_type, provider_key)` — the same identity
+  the `provider_catalog_entries` cache is keyed by — and attach to the
+  already-materialized `Track` instead of creating a duplicate. The shared
+  row keeps its first materialization's `owner_id`/`visibility` and metadata
+  (immutable providers never rewrite it anyway); each referencing library
+  gets its own `ExternalItem` reference and `LibraryTrack` membership.
+- *File-backed providers* match by content `sha256` across libraries, so the
+  same file added by two users — or the same content on two different
+  accounts/storages (SFTP, Dropbox, S3, WebDAV, Google Drive, …) — shares one
+  `Track`. Local `StoredFile` copies still win first: they shadow the
+  external reference before dedup is considered.
+- Optional tighter matching (`dedup_isrc`, `dedup_musicbrainz`) runs before
+  the cross-library pass and can also link provider items onto locally backed
+  tracks.
+
+Because one `Track` row is shared, plays, favorites, listening history and
+metadata edits land on the same record for every connected account. Track
+list ACLs grant members of a library the tracks it contains (including
+tracks owned by another account), while management (delete, visibility,
+sharing) stays with the track owner. Playback keeps evaluating every
+external reference in preference order with per-library `stream_policy`
+checks, so each account streams through its own library's credentials.
+
+Deletion is reference-counted: removing an external library (or the last
+library referencing a track) deletes the tracks it exclusively contributed,
+but a track another library still actively references survives — only the
+deleted library's reference and membership rows go away. The same holds for
+recursive user deletion: tracks other accounts still reference survive
+(ownerless) instead of being deleted with the account. A shared track that
+outlived its album row gets the album re-linked from provider metadata on
+the next sync (`track_albums_healed` counter). The per-run
+`tracks_shared` counter (in `ExternalSyncRun.details`) reports how many
+items attached to an existing shared row instead of materializing a new one.
+
 API surfaces:
 
 - `api/routes/external_libraries.py` — user-facing CRUD, sync, sync-run listing,
@@ -1456,7 +1498,11 @@ config; sessions are cached in Redis and refreshed transparently.
 `provider_catalog_entries` — instance-wide raw provider payloads keyed by
 `(provider_type, kind, provider_key)`. Track entries are write-once
 (`expires_at = NULL`): TIDAL track metadata is treated as immutable by id, so
-materializing a known id never hits the API, even across users. The cache is
+materializing a known id never hits the API, even across users. The same
+identity drives cross-library track deduplication: a second account's library
+listing a TIDAL track this instance already materialized attaches to the
+existing `Track` row (see "Cross-library track deduplication") instead of
+duplicating it. The cache is
 never exposed through the API and can be force-refreshed with
 `songhive admin tidal-refresh-catalog (--track ID | --album ID | --artist ID | --playlist UUID | --expired)`.
 

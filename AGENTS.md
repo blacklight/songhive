@@ -497,6 +497,34 @@
   file-backed items link their `ExternalTrack` to an existing track), so a
   recording present as a local file stays the playback source when the same
   mb_id arrives from Tidal/YouTube.
+  Cross-library track deduplication is always on (`external/sync.py`
+  `_find_shared_entity_track` / `_find_shared_file_track`): entity items
+  attach to a Track another library materialized for the same
+  `(provider_type, provider_key)` — the same identity the provider catalog
+  cache is keyed by — and file-backed items attach by content `sha256`
+  (`ix_external_tracks_sha256`; `external_items` has
+  `ix_external_items_provider_key` for the cross-library match). Shared rows
+  keep the FIRST materialization's `owner_id`/`visibility` and metadata
+  (attach-only, like `matched_local`); each library still gets its own
+  `ExternalItem`/`ExternalTrack` ref + `LibraryTrack`. Consequences to keep
+  in mind: (1) track list ACLs include "member of a library I own"
+  (`acl._list_access_predicate`) so the second account can list the shared
+  row — single-item access already granted it via `_track_derived_access`;
+  (2) `deletion.delete_external_library` is ref-count-aware
+  (`_externally_shared_track_ids`, active refs only) — shared tracks survive
+  one library's deletion, and it passes `check_manage=False` to
+  `delete_tracks_bulk` because an exclusively-referenced track may be owned
+  by another account; (3) `propagate_external_library_visibility` only
+  touches tracks the caller owns, so visibility changes don't clobber shared
+  rows; (4) recursive user deletion (`users/deletion_helpers.delete_user_content`)
+  skips shared tracks too — the exclusion set is the user's own external
+  libraries (`created_by_id` or backing-library owner), collected BEFORE the
+  user's libraries are deleted, and surviving rows become ownerless via
+  `remove_user_references`. A shared track whose album row went away with its
+  first materializer gets the album re-linked on the next sync
+  (`sync._heal_track_album`, called from the loaded-track/attach/file paths;
+  no-op when `album_id` is set or metadata has no album). Per-run shared
+  count lands in `ExternalSyncRun.details["tracks_shared"]`.
 - Outbound follows (a local user following a local or remote actor) live in
   the `follows` table (`models/follow.py`) — pubby's
   `federation_followers`/`federation_follow_requests` tables only track the
