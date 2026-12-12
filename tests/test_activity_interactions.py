@@ -558,7 +558,8 @@ def test_resolve_actor_inbox_uses_cache(config, monkeypatch):
 
     inbox = federation_service.resolve_actor_inbox("https://remote.example/users/bob", config)
 
-    assert inbox == "https://remote.example/inbox"
+    # pubby prefers the actor's personal inbox over endpoints.sharedInbox.
+    assert inbox == "https://remote.example/users/bob/inbox"
     get.assert_not_called()
 
 
