@@ -1669,7 +1669,12 @@ user-scoped external libraries stay out of everyone else's browse, while a
 `local`/`public` one is listed like any other library of the same
 visibility (family-instance sharing). Admin-scope libraries appear only
 when opted into the index (`include_in_library_index`), or through the
-admin-only `include_external=true` moderation view.
+admin-only `include_external=true` moderation view. Provider search
+(`GET /api/v1/search/providers`) follows the same rule: a shared
+`local`/`public` external library is searched with its owner's stored
+credentials and returned as a read-only group (`owned: false`) — importing
+into it stays owner-only, so "add to collection" requires the caller's own
+connected library.
 
 Note that visibility and playback are separate gates for the streaming
 providers: TIDAL and YouTube additionally enforce the instance-level

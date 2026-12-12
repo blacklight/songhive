@@ -129,6 +129,7 @@
     },
     "providerResults": "Servicios conectados",
     "providerGroup": "{provider} — {name}",
+    "providerShared": "compartido por {owner}",
     "providerAdd": "Añadir a la biblioteca",
     "providerAdded": "Añadido",
     "providerAddFailed": "No se pudo añadir a la biblioteca."

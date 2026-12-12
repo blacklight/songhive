@@ -129,6 +129,7 @@
     },
     "providerResults": "الخدمات المتصلة",
     "providerGroup": "{provider} — {name}",
+    "providerShared": "مُشارَك من قِبل {owner}",
     "providerAdd": "إضافة إلى المكتبة",
     "providerAdded": "تمت الإضافة",
     "providerAddFailed": "تعذرت الإضافة إلى المكتبة."

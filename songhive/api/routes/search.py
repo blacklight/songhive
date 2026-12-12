@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pubby import AttributionMismatch
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -934,6 +934,10 @@ class ProviderSearchGroup(BaseModel):
     external_library_id: str
     provider_type: str
     library_name: Optional[str] = None
+    # False for a shared (local/public) library the caller does not own:
+    # results are read-only discovery — import stays owner-only.
+    owned: bool
+    owner_username: Optional[str] = None
     results: List[ProviderSearchResultItem]
     error: Optional[str] = None
 
@@ -962,15 +966,22 @@ async def search_providers(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Fan out the query to the caller's own connected external libraries.
+    Fan out the query to searchable external libraries.
 
-    Each library is searched with an individual timeout; a slow or failing
+    The caller's own connected libraries are always searched; shared ones
+    follow the same discoverability rule as the ``/libraries`` index — a
+    user-scoped library whose backing library is local/public (or an
+    admin-scoped one flagged into the index) is searched with its owner's
+    credentials, read-only: importing into it stays owner-only. Each
+    library is searched with an individual timeout; a slow or failing
     provider surfaces as ``error`` on its group and never fails the whole
     request. Results are transient — no rows are created.
     """
     from ...external.base import ExternalLibraryAdapter
     from ...external.registry import get_external_adapter
+    from ...models._enums import Visibility
     from ...models.external_library import ExternalLibrary
+    from ...models.library import Library
     from .external_libraries import _decrypt_external_config, _sanitize_error
 
     term = (q or "").strip()
@@ -979,36 +990,48 @@ async def search_providers(
 
     timeout = _PROVIDER_SEARCH_URL_TIMEOUT if re.match(r"^https?://\S+$", term) else _PROVIDER_SEARCH_TIMEOUT
 
+    shared_visibility = [Visibility.LOCAL.value, Visibility.PUBLIC.value]
     rows = (
-        (
-            await db.execute(
-                select(ExternalLibrary)
-                .where(
-                    ExternalLibrary.enabled.is_(True),
+        await db.execute(
+            select(ExternalLibrary, User.username)
+            .join(Library, ExternalLibrary.library_id == Library.id)
+            .outerjoin(User, ExternalLibrary.created_by_id == User.id)
+            .where(
+                ExternalLibrary.enabled.is_(True),
+                or_(
                     ExternalLibrary.created_by_id == str(user.id),
-                )
-                .options(selectinload(ExternalLibrary.library))
+                    and_(
+                        ExternalLibrary.scope == "user",
+                        Library.visibility.in_(shared_visibility),
+                    ),
+                    and_(
+                        ExternalLibrary.scope == "admin",
+                        ExternalLibrary.include_in_library_index.is_(True),
+                        Library.visibility.in_(shared_visibility),
+                    ),
+                ),
             )
+            .options(selectinload(ExternalLibrary.library))
         )
-        .scalars()
-        .all()
-    )
+    ).all()
 
     searchable = []
-    for row in rows:
+    for row, owner_username in rows:
         try:
             adapter_cls = get_external_adapter(row.provider_type)
         except KeyError:
             continue
         if adapter_cls.search is not ExternalLibraryAdapter.search:
-            searchable.append((row, adapter_cls))
+            searchable.append((row, adapter_cls, owner_username))
 
-    async def _fan_out(row, adapter_cls) -> ProviderSearchGroup:
+    async def _fan_out(row, adapter_cls, owned: bool, owner_username: Optional[str]) -> ProviderSearchGroup:
         library_name = row.name or (row.library.name if row.library is not None else None)
         group = ProviderSearchGroup(
             external_library_id=str(row.id),
             provider_type=row.provider_type,
             library_name=library_name,
+            owned=owned,
+            owner_username=owner_username if not owned else None,
             results=[],
         )
         try:
@@ -1043,5 +1066,15 @@ async def search_providers(
             group.error = _sanitize_error(exc)
         return group
 
-    groups = await asyncio.gather(*[_fan_out(row, cls) for row, cls in searchable])
+    groups = await asyncio.gather(
+        *[
+            _fan_out(
+                row,
+                cls,
+                owned=row.created_by_id == str(user.id),
+                owner_username=owner_username,
+            )
+            for row, cls, owner_username in searchable
+        ]
+    )
     return ProviderSearchResponse(query=term, providers=list(groups))

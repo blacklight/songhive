@@ -49,6 +49,10 @@ export interface ProviderSearchGroup {
   external_library_id: string;
   provider_type: string;
   library_name?: string | null;
+  // False for a shared (local/public) library the caller does not own:
+  // results are read-only discovery — import stays owner-only.
+  owned: boolean;
+  owner_username?: string | null;
   results: ProviderSearchResultItem[];
   error?: string | null;
 }

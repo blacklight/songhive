@@ -129,6 +129,7 @@
     },
     "providerResults": "Connected services",
     "providerGroup": "{provider} — {name}",
+    "providerShared": "shared by {owner}",
     "providerAdd": "Add to library",
     "providerAdded": "Added",
     "providerAddFailed": "Could not add to library."

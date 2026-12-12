@@ -129,6 +129,7 @@
     },
     "providerResults": "Servizi collegati",
     "providerGroup": "{provider} — {name}",
+    "providerShared": "condiviso da {owner}",
     "providerAdd": "Aggiungi alla libreria",
     "providerAdded": "Aggiunto",
     "providerAddFailed": "Impossibile aggiungere alla libreria."

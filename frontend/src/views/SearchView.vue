@@ -683,6 +683,12 @@ const visibleEntities = computed<SearchSectionEntity[]>(() =>
                 name: group.library_name || "",
               })
             }}
+            <span
+              v-if="!group.owned && group.owner_username"
+              class="search-view__section-owner"
+            >
+              {{ t("search.providerShared", { owner: group.owner_username }) }}
+            </span>
             <span class="search-view__section-count">
               ({{ group.results.length }})
             </span>
@@ -744,6 +750,7 @@ const visibleEntities = computed<SearchSectionEntity[]>(() =>
               </span>
             </span>
             <AppButton
+              v-if="group.owned"
               size="sm"
               :disabled="
                 !!providerAdded[providerResultKey(group, item.provider_key)]
@@ -839,6 +846,12 @@ const visibleEntities = computed<SearchSectionEntity[]>(() =>
 
 .search-view__section-count {
   font-weight: normal;
+  color: var(--color-text-muted);
+}
+
+.search-view__section-owner {
+  font-weight: normal;
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 

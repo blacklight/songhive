@@ -1,9 +1,10 @@
 """Tests for external-provider search and the import/materialization path.
 
 Covers ``GET /api/v1/search/providers`` (fan-out to the caller's own external
-libraries with per-provider timeout/failure isolation) and
+libraries plus shared local/public ones, read-only for non-owners, with
+per-provider timeout/failure isolation) and
 ``POST /api/v1/external-libraries/{id}/import`` (catalog-first
-materialization with ``membership="saved"``).
+materialization with ``membership="saved"``, owner-only).
 """
 
 from __future__ import annotations
@@ -183,7 +184,7 @@ async def test_provider_search_fans_out_to_own_libraries(
 ):
     await _make_search_library(regular_user, config={"results": [_result("a1")]})
     await _make_search_library(regular_user, config={"results": [_result("b1")]})
-    # Another user's library must never be searched.
+    # Another user's private library must never be searched.
     await _make_search_library(other_user, config={"results": [_result("other")]})
 
     response = client.get(
@@ -200,6 +201,88 @@ async def test_provider_search_fans_out_to_own_libraries(
     for group in data["providers"]:
         assert group["error"] is None
         assert group["provider_type"] == "fake-search"
+        assert group["owned"] is True
+        assert group["owner_username"] is None
+
+
+@pytest.mark.asyncio
+async def test_provider_search_includes_shared_local_libraries(
+    client, db_session, regular_user, other_user, auth_headers, _make_search_library
+):
+    """A local (non-private) library of another user is searchable, read-only."""
+    shared_ext, shared_lib = await _make_search_library(other_user, config={"results": [_result("shared1")]})
+    _, private_lib = await _make_search_library(other_user, config={"results": [_result("private1")]})
+    shared_lib.visibility = "local"
+    assert private_lib.visibility == "private"
+
+    response = client.get(
+        "/api/v1/search/providers",
+        params={"q": "test"},
+        headers=auth_headers(regular_user),
+    )
+    assert response.status_code == 200
+    groups = {g["external_library_id"]: g for g in response.json()["providers"]}
+    assert list(groups) == [str(shared_ext.id)]
+    group = groups[str(shared_ext.id)]
+    assert group["owned"] is False
+    assert group["owner_username"] == other_user.username
+    assert [r["provider_key"] for r in group["results"]] == ["shared1"]
+
+
+@pytest.mark.asyncio
+async def test_provider_search_includes_public_libraries(
+    client, db_session, regular_user, other_user, auth_headers, _make_search_library
+):
+    shared_ext, shared_lib = await _make_search_library(other_user, config={"results": [_result("pub1")]})
+    shared_lib.visibility = "public"
+
+    response = client.get(
+        "/api/v1/search/providers",
+        params={"q": "test"},
+        headers=auth_headers(regular_user),
+    )
+    assert response.status_code == 200
+    groups = response.json()["providers"]
+    assert len(groups) == 1
+    assert groups[0]["external_library_id"] == str(shared_ext.id)
+    assert groups[0]["owned"] is False
+    assert groups[0]["results"][0]["provider_key"] == "pub1"
+
+
+@pytest.mark.asyncio
+async def test_provider_search_admin_scope_requires_index_flag(
+    client, db_session, admin_user, regular_user, auth_headers, _make_search_library
+):
+    """Admin-scoped libraries are shared only when flagged into the index."""
+    flagged, flagged_lib = await _make_search_library(admin_user, config={"results": [_result("adm1")]})
+    unflagged, unflagged_lib = await _make_search_library(admin_user, config={"results": [_result("adm2")]})
+    flagged.scope = "admin"
+    flagged.include_in_library_index = True
+    flagged_lib.visibility = "local"
+    unflagged.scope = "admin"
+    unflagged.include_in_library_index = False
+    unflagged_lib.visibility = "local"
+
+    response = client.get(
+        "/api/v1/search/providers",
+        params={"q": "test"},
+        headers=auth_headers(regular_user),
+    )
+    assert response.status_code == 200
+    groups = {g["external_library_id"]: g for g in response.json()["providers"]}
+    assert list(groups) == [str(flagged.id)]
+    assert groups[str(flagged.id)]["owned"] is False
+    assert groups[str(flagged.id)]["results"][0]["provider_key"] == "adm1"
+
+    # The admin still searches their own (owned) libraries.
+    own = client.get(
+        "/api/v1/search/providers",
+        params={"q": "test"},
+        headers=auth_headers(admin_user),
+    )
+    own_groups = {g["external_library_id"]: g for g in own.json()["providers"]}
+    assert own_groups[str(flagged.id)]["owned"] is True
+    assert own_groups[str(unflagged.id)]["owned"] is True
 
 
 @pytest.mark.asyncio

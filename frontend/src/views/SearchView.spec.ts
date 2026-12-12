@@ -288,6 +288,8 @@ describe("SearchView", () => {
     external_library_id: "lib-1",
     provider_type: "tidal",
     library_name: "My TIDAL",
+    owned: true,
+    owner_username: null,
     results: [
       {
         kind: "track",
@@ -360,6 +362,24 @@ describe("SearchView", () => {
     await flushPromises();
 
     expect(section.find(".search-view__provider-error").exists()).toBe(true);
+  });
+
+  it("renders a shared provider group read-only with its owner", async () => {
+    const sharedGroup = {
+      ...providerGroup,
+      owned: false,
+      owner_username: "fabio",
+    };
+    vi.stubGlobal("fetch", makeProviderFetch({ groups: [sharedGroup] }));
+    const wrapper = await mountView({ q: "song", entities: "tracks" });
+    await flushPromises();
+
+    const section = wrapper.find(".search-view__section--provider");
+    expect(section.exists()).toBe(true);
+    expect(section.text()).toContain("Provider Song");
+    expect(section.text()).toContain("shared by fabio");
+    // Read-only discovery: no import action on someone else's library.
+    expect(section.findComponent({ name: "AppButton" }).exists()).toBe(false);
   });
 
   describe("direct URL lookup", () => {
