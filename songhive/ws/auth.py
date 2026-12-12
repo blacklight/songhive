@@ -124,7 +124,11 @@ class AuthenticatedWebSocket(tornado.websocket.WebSocketHandler):
         count += 1
         failures[key] = (count, now)
         if count > 1:
-            await asyncio.sleep(min(2.0 ** (count - 2), 30.0))
+            # Cap the exponent: 2**5 already exceeds the 30s ceiling, and an
+            # unbounded count (a client that never authenticates and keeps
+            # reconnecting) would overflow float exponentiation and crash
+            # the handler before the close frame is sent.
+            await asyncio.sleep(min(2.0 ** min(count - 2, 5), 30.0))
         if self.ws_connection is not None:
             try:
                 self.close(4001, "unauthenticated")
