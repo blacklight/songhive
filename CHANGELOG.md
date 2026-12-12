@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+
+- `external`: Tracks shared through external libraries are no longer
+  duplicated per account: when two users' libraries list the same
+  provider entity (Tidal/YouTube/Jellyfin) or hold identical audio
+  content, sync attaches both to one shared Track row, so plays,
+  favorites and edits land on the same record for every connected
+  account. Deleting a library or a user account keeps shared tracks
+  alive for the remaining accounts, and an album row that went away
+  with its original owner is re-linked on the next sync.
+  ([`a5d6d2b`](https://git.platypush.tech/blacklight/songhive/commit/a5d6d2b9dc3fef71ebd47011e1f3afb782d92e73)).
+- `search`: Provider search now covers locally shared external
+  libraries: a user can search the Tidal/YouTube/Jellyfin catalog of a
+  `local`/`public` external library shared on the instance (results
+  are labelled "shared by {owner}" and read-only — importing into
+  another user's library stays owner-only).
+  ([`7522d90`](https://git.platypush.tech/blacklight/songhive/commit/7522d90fa0bd5b41195d170fbd2fe7efd18e7060)).
+
+### Fixed
+
+- `ws`: Repeated failed WebSocket authentications no longer crash the
+  handler with an OverflowError once a stale client accumulates ~1074
+  consecutive attempts — the reconnect backoff exponent is capped, so
+  the 4001 close frame is always delivered.
+  ([`f923848`](https://git.platypush.tech/blacklight/songhive/commit/f923848d0af671a73ba385e583b9ee6af0293eba)).
+- `external`: External library visibility is now honored end to end: the
+  Tidal/YouTube device-auth connect flow no longer auto-saves the form
+  (a "local" visibility choice could be silently lost), and the
+  `/libraries` index no longer hides non-private user-scoped external
+  libraries — a `local`/`public` one is listed like any other library
+  of the same visibility, making family-instance sharing discoverable.
+  ([`3c81b8f`](https://git.platypush.tech/blacklight/songhive/commit/3c81b8f46b3006d613ab3684fc6c7f0782356b87)).
+
 ## 0.4.27
 
 ### Fixed
