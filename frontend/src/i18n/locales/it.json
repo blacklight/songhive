@@ -435,6 +435,8 @@
       "uploadCancelled": "Caricamento annullato.",
       "publishFediverse": "Pubblica sul Fediverso",
       "publishFediverseHint": "Condividi il brano con i tuoi follower del fediverso come post audio federato.",
+      "fetchMetadata": "Recupera i metadati (MusicBrainz)",
+      "fetchMetadataHint": "Cerca artista, album e titolo online dopo l'importazione. Disattiva per registrazioni, podcast o parlato.",
       "uploadError": "Impossibile caricare il file: {message}",
       "fileUploadError": "Impossibile caricare \"{name}\": {message}",
       "detailTitle": "Dettagli del file",

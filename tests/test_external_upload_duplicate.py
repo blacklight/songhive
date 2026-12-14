@@ -1,7 +1,7 @@
 """Tests for upload duplicate detection against external tracks."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import status
@@ -275,6 +275,40 @@ async def test_resolve_discard_upload_returns_external_track(
         (await db_session.execute(select(StoredFile).where(StoredFile.sha256 == MATCHING_AUDIO_HASH))).scalars().all()
     )
     assert len(stored_files) == 0
+
+
+@pytest.mark.asyncio
+async def test_resolve_keep_local_honours_enrich_false(
+    client,
+    regular_user,
+    auth_headers,
+    db_session,
+    monkeypatch,
+):
+    """The upload-time metadata opt-out survives duplicate resolution."""
+    _, _, _, _ = await _create_external_track_for_user(db_session, regular_user)
+    await db_session.commit()
+
+    enrich_mock = MagicMock()
+    monkeypatch.setattr("songhive.tasks.musicbrainz.enrich_track", enrich_mock)
+
+    headers = auth_headers(regular_user)
+    response = client.post(
+        "/api/v1/files/upload?enrich=false",
+        files={"file": ("match.mp3", b"match audio content", "audio/mpeg")},
+        headers=headers,
+    )
+    assert response.status_code == status.HTTP_409_CONFLICT
+    token = response.json()["token"]
+
+    resolve = client.post(
+        "/api/v1/files/upload/resolve-duplicate",
+        json={"token": token, "action": "keep_local"},
+        headers=headers,
+    )
+
+    assert resolve.status_code == status.HTTP_200_OK
+    enrich_mock.delay.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -20443,6 +20443,7 @@ export interface operations {
         external_duplicate_action?: ("keep_local" | "discard_upload") | null;
         publish?: boolean;
         import_audio?: boolean;
+        enrich?: boolean;
       };
       header?: never;
       path?: never;
@@ -20484,6 +20485,7 @@ export interface operations {
         external_duplicate_action?: ("keep_local" | "discard_upload") | null;
         publish?: boolean;
         import_audio?: boolean;
+        enrich?: boolean;
       };
       header?: never;
       path?: never;

@@ -638,6 +638,7 @@ async def _store_duplicate_token(
         "stored_file_was_duplicate": ctx.stored_file_was_duplicate,
         "description": ctx.description,
         "publish": ctx.publish,
+        "enrich": ctx.enrich,
     }
     assert ctx.redis is not None
     await ctx.redis.setex(key, 600, json.dumps(payload))
@@ -685,8 +686,8 @@ async def import_audio_file(
     :param redis: Optional Redis client for duplicate-token storage.
     :param description: Optional free-text description for the created track.
     :param publish: Whether the caller asked to federate the track. Stored on
-        the external-duplicate resolution token so the ``publish`` choice
-        survives the pending-upload round-trip.
+        the external-duplicate resolution token so the choice survives the
+        pending-upload round-trip.
     :param enforce_quota: Enforce the owner's upload quota when storing new
         bytes — pass ``True`` for user-initiated uploads.
     :returns: Import result with the created records.
@@ -730,6 +731,7 @@ async def import_audio_file(
             content_type=content_type,
             description=description,
             publish=publish,
+            enrich=enrich,
         ),
     )
     if discard_result is not None:
@@ -893,6 +895,7 @@ class _DuplicateContext:
     content_type: str
     description: Optional[str]
     publish: bool
+    enrich: bool
 
 
 async def _handle_external_duplicates(
@@ -1015,6 +1018,7 @@ async def resolve_external_duplicate(
         external_duplicate_action=action,
         redis=redis,
         description=data.get("description"),
+        enrich=bool(data.get("enrich", True)),
     )
     result.publish = bool(data.get("publish", False))
 

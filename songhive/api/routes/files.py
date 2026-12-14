@@ -197,6 +197,7 @@ async def _process_single_upload(
     description: Optional[str] = None,
     publish: bool = False,
     import_audio: bool = True,
+    enrich: bool = True,
 ) -> _UploadOutcome:
     """Store or import a single uploaded file and return the outcome."""
     content_type = file.content_type or "application/octet-stream"
@@ -211,6 +212,7 @@ async def _process_single_upload(
             redis=redis,
             description=description,
             publish=publish,
+            enrich=enrich,
         )
         outcome, library = await _try_import_audio(db, storage, current_user, library, spec)
         if outcome.error or outcome.external_duplicate:
@@ -259,6 +261,7 @@ class _AudioImportSpec:
     redis: Optional[Redis]
     description: Optional[str]
     publish: bool
+    enrich: bool
 
 
 async def _try_import_audio(
@@ -287,6 +290,7 @@ async def _try_import_audio(
             redis=spec.redis,
             description=spec.description,
             publish=spec.publish,
+            enrich=spec.enrich,
             enforce_quota=True,
         )
         outcome.stored_file = result.stored_file
@@ -415,6 +419,7 @@ async def upload_file(
     external_duplicate_action: Optional[Literal["keep_local", "discard_upload"]] = Query(None),
     publish: bool = Query(False),
     import_audio: bool = Query(True),
+    enrich: bool = Query(True),
     description: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     storage: StorageService = Depends(get_storage_service),
@@ -432,7 +437,9 @@ async def upload_file(
     Audio files are imported directly through ``import_audio_file`` so the
     audio-only content hash is used for both the stored file and the track.
     This avoids creating a second full-file ``StoredFile`` row for the same
-    audio upload. ``description`` is stored on the created track. When
+    audio upload. ``description`` is stored on the created track. Pass
+    ``enrich=false`` to skip the automatic MusicBrainz lookup for the imported
+    track. When
     ``publish`` is set and the instance federates, a newly created public
     track is published to the owner's ActivityPub followers as a
     ``Create(Audio)`` activity, if federation is enabled; otherwise the track
@@ -458,6 +465,7 @@ async def upload_file(
         description=description,
         publish=publish,
         import_audio=import_audio,
+        enrich=enrich,
     )
     if outcome.error == "File too large":
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File too large")
@@ -518,6 +526,7 @@ async def bulk_upload_files(
     external_duplicate_action: Optional[Literal["keep_local", "discard_upload"]] = Query(None),
     publish: bool = Query(False),
     import_audio: bool = Query(True),
+    enrich: bool = Query(True),
     description: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     storage: StorageService = Depends(get_storage_service),
@@ -526,9 +535,11 @@ async def bulk_upload_files(
 ):
     """Upload multiple files in a single request.
 
-    Audio files are imported as tracks; other files are stored as-is. The whole
-    request is subject to the same per-IP rate limit as ``/files/upload``, and to
-    per-request limits on the number of files and total request size. When
+    Audio files are imported as tracks; other files are stored as-is. Pass
+    ``enrich=false`` to skip automatic MusicBrainz lookups for the imported
+    tracks. The whole request is subject to the same per-IP rate limit as
+    ``/files/upload``, and to per-request limits on the number of files and
+    total request size. When
     ``publish`` is set, each newly created public track is published to the
     owner's ActivityPub followers, if federation is enabled on the instance.
     """
@@ -552,6 +563,7 @@ async def bulk_upload_files(
                 description=description,
                 publish=publish,
                 import_audio=import_audio,
+                enrich=enrich,
             )
             if outcome.track is not None:
                 created_tracks.append(outcome.track)

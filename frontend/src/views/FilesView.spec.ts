@@ -197,6 +197,8 @@ describe("FilesView", () => {
       expect.any(AbortSignal),
       undefined,
       false,
+      undefined,
+      true,
     );
     expect(router.push).toHaveBeenCalledWith({
       name: "file",
@@ -235,6 +237,8 @@ describe("FilesView", () => {
       expect.any(AbortSignal),
       "My new #demo track",
       false,
+      undefined,
+      true,
     );
   });
 
@@ -272,6 +276,46 @@ describe("FilesView", () => {
       expect.any(AbortSignal),
       undefined,
       true,
+      undefined,
+      true,
+    );
+  });
+
+  it("passes the metadata opt-out when fetch metadata is unchecked", async () => {
+    vi.mocked(uploadFile).mockResolvedValue(createStoredFile("f1"));
+
+    await mountView();
+
+    const metadataCheckbox = wrapper
+      .findAll('input[type="checkbox"]')
+      .find((c) =>
+        c.element.parentElement?.textContent?.includes(
+          i18n.global.t("pages.files.fetchMetadata"),
+        ),
+      )?.element as HTMLInputElement | undefined;
+    expect(metadataCheckbox).toBeDefined();
+    expect(metadataCheckbox!.checked).toBe(true);
+    metadataCheckbox!.checked = false;
+    metadataCheckbox!.dispatchEvent(new Event("change"));
+    await flushPromises();
+
+    const fileInput = wrapper.find('input[type="file"]')
+      .element as HTMLInputElement;
+    const file = new File(["contents"], "speech.mp3", { type: "audio/mpeg" });
+    setFiles(fileInput, [file]);
+    fileInput.dispatchEvent(new Event("change"));
+    await flushPromises();
+
+    expect(uploadFile).toHaveBeenCalledWith(
+      file,
+      "public",
+      expect.any(Function),
+      undefined,
+      expect.any(AbortSignal),
+      undefined,
+      false,
+      undefined,
+      false,
     );
   });
 
@@ -316,6 +360,8 @@ describe("FilesView", () => {
       expect.any(AbortSignal),
       undefined,
       false,
+      undefined,
+      true,
     );
     expect(router.push).toHaveBeenCalledWith({
       name: "track",
@@ -475,6 +521,7 @@ describe("FilesView", () => {
       expect.any(AbortSignal),
       undefined,
       false,
+      true,
     );
     expect(router.push).not.toHaveBeenCalled();
     expect(toast.toasts).toHaveLength(1);

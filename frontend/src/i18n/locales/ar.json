@@ -435,6 +435,8 @@
       "uploadCancelled": "تم إلغاء الرفع.",
       "publishFediverse": "النشر على الفيديفرس",
       "publishFediverseHint": "شارك المقطع مع متابعيك على الفيديفرس كمنشور صوتي اتحادي.",
+      "fetchMetadata": "جلب البيانات الوصفية (MusicBrainz)",
+      "fetchMetadataHint": "يبحث عن الفنان والألبوم والعنوان عبر الإنترنت بعد الاستيراد. ألغ التحديد للتسجيلات أو المدونات الصوتية أو الكلام.",
       "uploadError": "تعذر رفع الملف: {message}",
       "fileUploadError": "تعذر رفع \"{name}\": {message}",
       "detailTitle": "تفاصيل الملف",

@@ -5,7 +5,7 @@ Tests for the file storage API endpoints.
 import hashlib
 import io
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import select
@@ -1014,6 +1014,85 @@ async def test_upload_audio_duplicate_uses_canonical_stored_file(
         (await db_session.execute(select(StoredFile).where(StoredFile.size == len(content)))).scalars().all()
     )
     assert len(files_for_content) == 1
+
+
+def test_upload_audio_file_enrich_false_skips_musicbrainz(files_client, regular_user, auth_headers, monkeypatch):
+    """``enrich=false`` disables the automatic MusicBrainz lookup for an upload."""
+    monkeypatch.setattr(
+        "songhive.services.import_.extract_metadata",
+        lambda _: AudioMetadata(
+            title="Spoken Word",
+            artist="Speaker",
+            mimetype="audio/mpeg",
+        ),
+    )
+    enrich_mock = MagicMock()
+    monkeypatch.setattr("songhive.tasks.musicbrainz.enrich_track", enrich_mock)
+    headers = auth_headers(regular_user)
+
+    response = files_client.post(
+        "/api/v1/files/upload?visibility=public&enrich=false",
+        files={"file": ("speech.mp3", io.BytesIO(b"speech audio"), "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert "X-Track-Id" in response.headers
+    enrich_mock.delay.assert_not_called()
+
+
+def test_upload_audio_file_enrich_default_enqueues_musicbrainz(files_client, regular_user, auth_headers, monkeypatch):
+    """Uploads keep the existing automatic MusicBrainz lookup by default."""
+    monkeypatch.setattr(
+        "songhive.services.import_.extract_metadata",
+        lambda _: AudioMetadata(
+            title="Music Song",
+            artist="Musician",
+            mimetype="audio/mpeg",
+        ),
+    )
+    enrich_mock = MagicMock()
+    monkeypatch.setattr("songhive.tasks.musicbrainz.enrich_track", enrich_mock)
+    headers = auth_headers(regular_user)
+
+    response = files_client.post(
+        "/api/v1/files/upload?visibility=public",
+        files={"file": ("song.mp3", io.BytesIO(b"music audio"), "audio/mpeg")},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    enrich_mock.delay.assert_called_once_with(response.headers["X-Track-Id"])
+
+
+def test_bulk_upload_audio_files_enrich_false_skips_musicbrainz(files_client, regular_user, auth_headers, monkeypatch):
+    """Bulk file uploads pass ``enrich=false`` through to every imported track."""
+
+    def _fake_metadata(file_path):
+        return AudioMetadata(
+            title=file_path.read_bytes().decode(),
+            artist="Speaker",
+            mimetype="audio/mpeg",
+        )
+
+    monkeypatch.setattr("songhive.services.import_.extract_metadata", _fake_metadata)
+    enrich_mock = MagicMock()
+    monkeypatch.setattr("songhive.tasks.musicbrainz.enrich_track", enrich_mock)
+    headers = auth_headers(regular_user)
+    files = [
+        ("files", ("one.mp3", io.BytesIO(b"speech one"), "audio/mpeg")),
+        ("files", ("two.mp3", io.BytesIO(b"speech two"), "audio/mpeg")),
+    ]
+
+    response = files_client.post(
+        "/api/v1/files/upload/bulk?visibility=public&enrich=false",
+        files=files,
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert all(item["track_id"] for item in response.json())
+    enrich_mock.delay.assert_not_called()
 
 
 def test_upload_audio_file_ignores_failed_import(files_client, regular_user, auth_headers, monkeypatch):

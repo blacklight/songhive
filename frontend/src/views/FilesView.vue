@@ -38,6 +38,7 @@ const instanceStore = useInstanceStore();
 
 const visibility = ref<Visibility>("public");
 const publishToFediverse = ref(false);
+const fetchMetadata = ref(true);
 const description = ref("");
 const uploading = ref(false);
 const isBulkUploading = ref(false);
@@ -343,6 +344,8 @@ async function handleSingleFileUpload(
       signal,
       description.value.trim() || undefined,
       publishToFediverse.value,
+      undefined,
+      fetchMetadata.value,
     );
     results.push(result);
   } catch (err) {
@@ -370,6 +373,7 @@ async function handleMultipleFilesUpload(
       signal,
       description.value.trim() || undefined,
       publishToFediverse.value,
+      fetchMetadata.value,
     );
     for (const [index, item] of bulkResults.entries()) {
       if (uploadCancelled.value) {
@@ -592,6 +596,13 @@ async function onFileChange(event: Event) {
         v-model="description"
         as="textarea"
         :label="t('browse.edit.description')"
+        :disabled="uploading"
+      />
+
+      <AppCheckbox
+        v-model="fetchMetadata"
+        :label="t('pages.files.fetchMetadata')"
+        :hint="t('pages.files.fetchMetadataHint')"
         :disabled="uploading"
       />
 

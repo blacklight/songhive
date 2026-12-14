@@ -435,6 +435,8 @@
       "uploadCancelled": "Upload cancelled.",
       "publishFediverse": "Publish on the Fediverse",
       "publishFediverseHint": "Share the track with your fediverse followers as a federated audio post.",
+      "fetchMetadata": "Fetch metadata (MusicBrainz)",
+      "fetchMetadataHint": "Looks up artist, album and title online after import. Uncheck for recordings, podcasts, or speech.",
       "uploadError": "Could not upload file: {message}",
       "fileUploadError": "Could not upload \"{name}\": {message}",
       "detailTitle": "File details",

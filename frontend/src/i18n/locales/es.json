@@ -435,6 +435,8 @@
       "uploadCancelled": "Subida cancelada.",
       "publishFediverse": "Publicar en el Fediverso",
       "publishFediverseHint": "Comparte la pista con tus seguidores del Fediverso como una publicación de audio federada.",
+      "fetchMetadata": "Obtener metadatos (MusicBrainz)",
+      "fetchMetadataHint": "Busca artista, álbum y título en línea después de la importación. Desactívalo para grabaciones, pódcast o voz.",
       "uploadError": "No se pudo subir el archivo: {message}",
       "fileUploadError": "No se pudo subir \"{name}\": {message}",
       "detailTitle": "Detalles del archivo",

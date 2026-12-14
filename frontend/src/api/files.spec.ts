@@ -237,6 +237,26 @@ describe("uploadFile", () => {
     );
   });
 
+  it("includes enrich=false in the upload URL when metadata lookup is disabled", async () => {
+    const file = new File(["contents"], "speech.mp3", { type: "audio/mpeg" });
+    await uploadFile(
+      file,
+      "private",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+    );
+
+    expect(mockXhr.open).toHaveBeenCalledWith(
+      "POST",
+      "/api/v1/files/upload?visibility=private&enrich=false",
+    );
+  });
+
   it("throws ApiError on a non-2xx response", async () => {
     mockXhr = createMockXHR({
       status: 400,
@@ -399,6 +419,25 @@ describe("bulkUploadFiles", () => {
     expect(mockXhr.open).toHaveBeenCalledWith(
       "POST",
       "/api/v1/files/upload/bulk?visibility=private&library_id=lib1",
+    );
+  });
+
+  it("includes enrich=false in the bulk upload URL when metadata lookup is disabled", async () => {
+    const file = new File(["a"], "speech.mp3", { type: "audio/mpeg" });
+    await bulkUploadFiles(
+      [file],
+      "private",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+    );
+
+    expect(mockXhr.open).toHaveBeenCalledWith(
+      "POST",
+      "/api/v1/files/upload/bulk?visibility=private&enrich=false",
     );
   });
 

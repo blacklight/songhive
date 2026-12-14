@@ -54,6 +54,7 @@ export async function uploadFile(
   description?: string,
   publish?: boolean,
   importAudio?: boolean,
+  enrich?: boolean,
 ): Promise<FileUploadResult> {
   // XHR same-origin requests carry the HttpOnly auth cookies automatically;
   // the readable csrf_token cookie doubles as the session indicator and the
@@ -70,6 +71,7 @@ export async function uploadFile(
     // ``false`` keeps audio uploads as plain stored files — the library
     // import is deferred to post creation (``audio_import`` options).
     import_audio: importAudio === false ? false : undefined,
+    enrich: enrich === false ? false : undefined,
   });
 
   return new Promise((resolve, reject) => {
@@ -165,6 +167,7 @@ export async function bulkUploadFiles(
   abortSignal?: AbortSignal,
   description?: string,
   publish?: boolean,
+  enrich?: boolean,
 ): Promise<BulkFileUploadResult[]> {
   const csrf = getCsrfToken();
   if (!csrf) {
@@ -175,6 +178,7 @@ export async function bulkUploadFiles(
     visibility,
     library_id: libraryId,
     publish: publish || undefined,
+    enrich: enrich === false ? false : undefined,
   });
 
   const totalSize = files.reduce((sum, file) => sum + file.size, 0);
