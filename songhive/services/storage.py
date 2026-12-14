@@ -313,8 +313,13 @@ async def audio_hash(file_path: Path) -> str:
 
     for line in stdout.decode(errors="replace").splitlines():
         line = line.strip()
-        if not line:
+        # FFmpeg emits either ``hash=<value>`` or the streamhash CSV form
+        # ``<stream>, <size>, <hash>``; comments and metadata start with ``#``.
+        if not line or line.startswith("#"):
             continue
         if "=" in line:
             return line.split("=", 1)[1].strip()
+        fields = [field.strip() for field in line.split(",")]
+        if len(fields) >= 3:
+            return fields[-1]
     raise RuntimeError(f"unexpected ffmpeg streamhash output: {stdout!r}")
