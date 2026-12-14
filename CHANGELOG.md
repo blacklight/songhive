@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.4.29
 
 ### Added
 - `uploads`: Audio uploads no longer always run MusicBrainz
