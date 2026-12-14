@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+- `uploads`: Audio uploads no longer always run MusicBrainz
+  enrichment: the Files upload form gains a default-checked "Fetch
+  metadata (MusicBrainz)" option and the file upload APIs accept an
+  `enrich` query parameter, so recordings, podcasts and speech can be
+  uploaded without unrelated release metadata being applied.
+  ([`26fe7fe`](https://git.platypush.tech/blacklight/songhive/commit/26fe7feed842f3560e3935a1218ff27ac31550e8)).
+
+### Fixed
+- `storage`: Audio rehashing no longer counts every file as failed
+  with newer ffmpeg, which emits the streamhash output as
+  `<stream>, <size>, <hash>` instead of `hash=<value>` — the CSV form
+  is now parsed alongside the legacy one, ignoring comment and
+  metadata lines.
+  ([`da06fb2`](https://git.platypush.tech/blacklight/songhive/commit/da06fb20b40028046ac94ea286a71ad1ea618b3e)).
+
+- `player`: Playback from the Android PWA no longer stops 1-2s into a
+  new track when the screen is locked, and Bluetooth play/pause
+  controls keep working: track changes hand playback to the preloaded
+  element instead of reassigning the stream URL, which used to orphan
+  the media session and let Android freeze the hidden page.
+  ([`29a831a`](https://git.platypush.tech/blacklight/songhive/commit/29a831a79a5221f1942414f9a8a094eff7407481)).
+
 ## 0.4.28
 
 ### Added
