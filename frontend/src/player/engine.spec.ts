@@ -48,6 +48,7 @@ function makeTrack(id: string): QueueTrack {
 describe("PlayerEngine", () => {
   let engine: PlayerEngine;
   let primary: HTMLAudioElement;
+  let preload: HTMLAudioElement;
 
   beforeEach(() => {
     vi.mocked(historyApi.addHistory).mockClear();
@@ -57,15 +58,18 @@ describe("PlayerEngine", () => {
     vi.mocked(scrobblingApi.reportNowPlaying).mockClear();
     engine = new PlayerEngine();
     primary = (engine as unknown as { primary: HTMLAudioElement }).primary;
-    primary.currentTime = 0;
-    (primary as unknown as { duration: number }).duration = 0;
-    (primary as unknown as { paused: boolean }).paused = true;
-    primary.src = "";
-    primary.volume = 1;
-    primary.muted = false;
-    primary.play = vi.fn(() => Promise.resolve());
-    primary.pause = vi.fn();
-    primary.load = vi.fn();
+    preload = (engine as unknown as { preload: HTMLAudioElement }).preload;
+    for (const audio of [primary, preload]) {
+      audio.currentTime = 0;
+      (audio as unknown as { duration: number }).duration = 0;
+      (audio as unknown as { paused: boolean }).paused = true;
+      audio.src = "";
+      audio.volume = 1;
+      audio.muted = false;
+      audio.play = vi.fn(() => Promise.resolve());
+      audio.pause = vi.fn();
+      audio.load = vi.fn();
+    }
   });
 
   it("load sets the primary source and starts loading", () => {
@@ -138,7 +142,7 @@ describe("PlayerEngine", () => {
     expect(preload.load).toHaveBeenCalled();
   });
 
-  it("ended swaps primary and preload, then calls onEnded", () => {
+  it("ended hands the primary role to the preloaded element", () => {
     const onEnded = vi.fn();
     engine.init({ onEnded });
     const current = makeTrack("a");
@@ -146,17 +150,99 @@ describe("PlayerEngine", () => {
 
     engine.load(current);
     engine.setNextTrack(next);
-    const preload = (engine as unknown as { preload: HTMLAudioElement })
-      .preload;
     preload.src = "/stream/b";
 
     primary.dispatchEvent(new Event("ended"));
 
-    expect(primary.src).toBe("/stream/b");
-    expect(primary.currentTime).toBe(0);
-    expect(preload.src).toBe("");
+    // Role swap: the preloaded element is now primary with its source
+    // untouched — reassigning src on the playing element would destroy
+    // its media player and orphan the Android media session.
+    expect((engine as unknown as { primary: HTMLAudioElement }).primary).toBe(
+      preload,
+    );
+    expect(preload.src).toBe("/stream/b");
+    expect(primary.src).toBe("");
     expect(primary.play).not.toHaveBeenCalled();
+    expect(preload.play).not.toHaveBeenCalled();
     expect(onEnded).toHaveBeenCalled();
+  });
+
+  it("loading the preloaded next track swaps elements instead of reassigning src", () => {
+    const onStateChange = vi.fn();
+    engine.init({ onStateChange });
+    const current = makeTrack("a");
+    const next = makeTrack("b");
+
+    engine.load(current);
+    engine.setNextTrack(next);
+    preload.src = "/stream/b";
+    const primaryLoadCalls = (primary.load as ReturnType<typeof vi.fn>).mock
+      .calls.length;
+
+    engine.load(next);
+    engine.play();
+
+    expect((engine as unknown as { primary: HTMLAudioElement }).primary).toBe(
+      preload,
+    );
+    expect(preload.src).toBe("/stream/b");
+    expect(preload.play).toHaveBeenCalled();
+    // The spent element is released, not re-pointed at the new track.
+    expect(primary.src).toBe("");
+    expect(primary.load).toHaveBeenCalledTimes(primaryLoadCalls);
+  });
+
+  it("swallows the load-algorithm pause artifact so the session stays playing", () => {
+    const onStateChange = vi.fn();
+    engine.init({ onStateChange });
+
+    engine.load(makeTrack("a"));
+    engine.play();
+    // The pending play() has re-taken the element by the time the queued
+    // pause event from the load algorithm fires.
+    (primary as unknown as { paused: boolean }).paused = false;
+    primary.dispatchEvent(new Event("pause"));
+
+    expect(onStateChange).not.toHaveBeenCalledWith("paused");
+  });
+
+  it("still reports a genuine pause that lands during the load gap", () => {
+    const onStateChange = vi.fn();
+    engine.init({ onStateChange });
+
+    engine.load(makeTrack("a"));
+    engine.play();
+    (primary as unknown as { paused: boolean }).paused = true;
+    primary.dispatchEvent(new Event("pause"));
+
+    expect(onStateChange).toHaveBeenCalledWith("paused");
+  });
+
+  it("setVolume applies to both elements", () => {
+    engine.init({});
+
+    engine.setVolume(0.5, true);
+
+    expect(primary.volume).toBe(0.5);
+    expect(primary.muted).toBe(true);
+    expect(preload.volume).toBe(0.5);
+    expect(preload.muted).toBe(true);
+  });
+
+  it("does not reload the preload element once the next track is buffered", () => {
+    const onTimeUpdate = vi.fn();
+    engine.init({ onTimeUpdate });
+    engine.load(makeTrack("a"));
+    engine.setNextTrack(makeTrack("b"));
+    (primary as unknown as { duration: number }).duration = 100;
+    primary.currentTime = 82;
+    primary.dispatchEvent(new Event("timeupdate"));
+    const loadCalls = (preload.load as ReturnType<typeof vi.fn>).mock.calls
+      .length;
+
+    primary.dispatchEvent(new Event("timeupdate"));
+
+    expect(preload.load).toHaveBeenCalledTimes(loadCalls);
   });
 
   it("loadedmetadata reports duration", () => {

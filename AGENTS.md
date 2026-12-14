@@ -219,6 +219,21 @@
   `frontend/node_modules` is a symlink into the main checkout, so invoke
   frontend tools via `PATH=$PWD/node_modules/.bin:$PATH <tool>` (plain
   `npm run` may not resolve `.bin` correctly from the worktree).
+- Web player background playback on Android Chrome/Vanadium (PWA) depends on
+  the media session never being orphaned or reported paused across track
+  changes (`player/engine.ts`): reassigning `src` on the playing element
+  destroys its media player, and the load algorithm's `pause` event fires
+  after the pending `play()` re-took the element — both make Android freeze
+  the hidden (screen-locked) page during the load gap, killing playback 1–2s
+  into a new track and swallowing Bluetooth play actions. Keep the
+  double-buffer role swap (`swapElements`, preload element becomes primary),
+  the `suppressPauseUntilReady` artifact suppression, and the
+  `mediaSession.setPositionState` sync in `useMediaSession`; compare sources
+  through `srcOf` (the `src` IDL getter returns a base-resolved absolute URL
+  in browsers, so raw `===` against relative `streamUrl()` values never
+  matches — the jsdom test setup stubs `src` as a plain property instead).
+  A renderer frozen while paused-and-locked for a long time still drops
+  `MediaSession` play actions — a Chromium limitation web code cannot lift.
 - Celery tasks are organized by domain: `tasks/import_.py`,
   `tasks/federation.py`, `tasks/tags.py`, `tasks/transcoding.py`,
   `tasks/notifications.py` (daily digest + seen-notification purge),

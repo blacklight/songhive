@@ -4,7 +4,7 @@ import { usePlayerStore } from "@/stores/player";
 
 export function useMediaSession() {
   const store = usePlayerStore();
-  const { currentTrack, isPlaying } = storeToRefs(store);
+  const { currentTrack, isPlaying, currentTime, duration } = storeToRefs(store);
 
   if (!("mediaSession" in navigator)) {
     return;
@@ -46,6 +46,23 @@ export function useMediaSession() {
     },
     { immediate: true },
   );
+
+  // Android's media notification builds its scrubber from the position
+  // state; without it the session presents stale/absent progress and some
+  // surfaces treat the session as malformed. Push it as playback advances.
+  watch([currentTime, duration], ([time, total]) => {
+    if (typeof mediaSession.setPositionState !== "function") return;
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(time)) return;
+    try {
+      mediaSession.setPositionState({
+        duration: total,
+        position: Math.min(Math.max(time, 0), total),
+        playbackRate: 1,
+      });
+    } catch {
+      // Ignore environments that reject position state updates.
+    }
+  });
 
   onMounted(() => {
     function setHandler(action: MediaSessionAction, handler: () => void) {

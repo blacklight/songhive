@@ -32,6 +32,7 @@ function createMockMediaSession() {
     metadata: null as MediaMetadata | null,
     playbackState: "none" as MediaSessionPlaybackState,
     setActionHandler: vi.fn(),
+    setPositionState: vi.fn(),
   } as unknown as MediaSession;
 }
 
@@ -116,6 +117,26 @@ describe("useMediaSession", () => {
     store.pause();
     await nextTick();
     expect(mockMediaSession.playbackState).toBe("paused");
+  });
+
+  it("pushes position state as playback progresses", async () => {
+    setActivePinia(createPinia());
+    const store = usePlayerStore();
+
+    mount(TestComponent);
+    await nextTick();
+
+    store.playAll([makeTrack("a")], 0);
+    store.updateDuration(180);
+    store.updateTime(30);
+    await nextTick();
+
+    const setPositionState = mockMediaSession.setPositionState as ReturnType<
+      typeof vi.fn
+    >;
+    expect(setPositionState).toHaveBeenCalledWith(
+      expect.objectContaining({ duration: 180, position: 30 }),
+    );
   });
 
   it("nulls action handlers and metadata on unmount", async () => {
