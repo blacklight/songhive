@@ -441,7 +441,8 @@ async def _external_refs_by_track(
         .scalars()
         .all()
     )
-    for ref in (*ext_tracks, *ext_items):
+    all_refs: list[Union[ExternalTrack, ExternalItem]] = [*ext_tracks, *ext_items]
+    for ref in all_refs:
         refs.setdefault(str(ref.track_id), []).append(ref)
     for track_refs in refs.values():
         track_refs.sort(key=_external_ref_priority)

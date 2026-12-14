@@ -1,0 +1,14 @@
+# Agent flow unit configuration. The Python detector infers repository-wide
+# tool invocations; the project's own checks are scoped to the package and
+# tests (see AGENTS.md), so declare them explicitly here.
+[[units]]
+path = "."
+kind = "python"
+lint = [
+  { id = "black", tool = "black", check = "python -m black --check .", fix = "python -m black ." },
+  { id = "isort", tool = "isort", check = "python -m isort --check-only songhive tests", fix = "python -m isort songhive tests" },
+  { id = "mypy", tool = "mypy", check = "python -m mypy songhive" },
+  { id = "flake8", tool = "flake8", check = "python -m flake8 songhive tests" },
+]
+test = "pytest"
+test_filter = "pytest {targets}"
