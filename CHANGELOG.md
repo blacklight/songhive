@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.4.32
 
 ### Added
 - `downloads`: Downloaded audio files now carry the database's
