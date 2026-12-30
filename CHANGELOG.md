@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- `streaming`: Large cloud-backed artist and playlist responses no
+  longer spend minutes of pure CPU re-parsing the configuration: the
+  provider stream policy is now resolved once per provider type
+  instead of re-reading the whole config for every track, which made
+  a single `GET /api/v1/artists/<id>?include=albums,tracks` request
+  time out.
+  ([`b9533b4`](https://git.platypush.tech/blacklight/songhive/commit/b9533b436dab658def89b62694daa0d4e43529a6)).
+
 ## 0.4.29
 
 ### Added

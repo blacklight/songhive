@@ -7,6 +7,7 @@ import logging
 import os
 import tempfile
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import AsyncIterator, Optional, Union, cast
 
@@ -258,11 +259,17 @@ def _parse_external_range_header(
     return start, end
 
 
+@lru_cache(maxsize=None)
 def _provider_stream_policy(provider_type: str) -> Optional[str]:
     """Return the configured stream policy for a provider type, if any.
 
     Provider configs live under ``external_libraries.<provider>``; only
     providers that define a ``stream_policy`` setting (TIDAL) participate.
+
+    The result is memoized: this is on the per-track response-building hot
+    path, and a full ``load_config`` (env + TOML re-parse) per track made
+    large cloud-backed artist/playlist responses take minutes of pure CPU.
+    Restart the app to pick up config changes.
     """
     try:
         from ..config.loader import load_config
