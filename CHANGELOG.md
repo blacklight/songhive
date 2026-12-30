@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- `api`: Artist, playlist and track responses no longer spend minutes
+  of pure CPU re-parsing the configuration: the response builders used
+  a second, uncached copy of the provider stream policy lookup, so the
+  memoization from the previous fix never covered the per-track hot
+  path; they now delegate to the memoized streaming service lookup.
+  ([`21bb9e9`](https://git.platypush.tech/blacklight/songhive/commit/21bb9e957a2e43f325f8ee40ff8d60ab1883d089)).
+
 ## 0.4.30
 
 ### Fixed

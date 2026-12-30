@@ -256,15 +256,16 @@ async def build_album_summary(
 
 
 def _provider_stream_policy(provider_type: str) -> Optional[str]:
-    """Return the instance-configured stream policy for a provider, if any."""
-    try:
-        from ..config.loader import load_config
+    """Return the instance-configured stream policy for a provider, if any.
 
-        provider_cfg = getattr(load_config([]).external_libraries, provider_type, None)
-        policy = getattr(provider_cfg, "stream_policy", None)
-    except Exception:
-        return None
-    return policy if isinstance(policy, str) and policy else None
+    Delegates to the streaming service's memoized lookup: this sits on the
+    per-track response-building hot path, and a local ``load_config`` re-parse
+    per track made large cloud-backed responses spend minutes of pure CPU in
+    config parsing.
+    """
+    from ..services.streaming import _provider_stream_policy as _policy
+
+    return _policy(provider_type)
 
 
 def _provider_external_url(external_library, external_ref) -> Optional[str]:
