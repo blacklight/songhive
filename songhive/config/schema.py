@@ -335,6 +335,14 @@ class DownloadsConfig(BaseSettings):
         ge=1.0,
         description="Timeout in seconds for each remote audio fetch hop",
     )
+    write_tags: bool = Field(
+        default=True,
+        description=(
+            "Stamp the database's canonical metadata (title, artist, album, "
+            "track/disc numbers, genre, year, cover art) into downloaded "
+            "audio files inside archives"
+        ),
+    )
     max_item_bytes: int = Field(
         default=2 * 1024 * 1024 * 1024,
         ge=1024 * 1024,

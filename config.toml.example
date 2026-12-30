@@ -186,6 +186,10 @@ enabled = true
 # fetch_timeout_seconds = 30.0
 # Maximum bytes fetched for a single remote/external item.
 # max_item_bytes = 2147483648
+# Stamp the database's canonical metadata (title, artist, album, track/disc
+# numbers, genre, year, cover art) into downloaded audio files inside
+# archives. Cover art is only embedded when the file carries none.
+# write_tags = true
 
 [auth]
 # Supported: "open", "invite-only", "approval-required", "paid", "closed"

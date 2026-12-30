@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Added
+- `downloads`: Downloaded audio files now carry the database's
+  canonical metadata tags (title, artist, album, track/disc numbers,
+  genre, year, plus the track's cover art when the file has none):
+  local uploads with stale tags, external-library copies and tagless
+  external-provider downloads are all stamped during ZIP
+  materialization without modifying the original files. The new
+  `downloads.write_tags` setting (default: true) opts out for
+  byte-identical archives.
+  ([`e0fb6df`](https://git.platypush.tech/blacklight/songhive/commit/e0fb6df4a53f25633b9ff98cb7125a0504f6718c)).
+
 ## 0.4.31
 
 ### Fixed

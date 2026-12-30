@@ -50,6 +50,7 @@ from ..models.stored_file import StoredFile
 from ..models.track import Track
 from ..models.user import User
 from . import acl, music, remote_content
+from .metadata import AudioMetadataWrite, extract_metadata, write_metadata
 from .storage import StorageService
 from .streaming import (
     collect_external_stream,
@@ -493,6 +494,114 @@ async def _materialize_track(
     return external_path, _extension_for(content_type or mime_hint, name_hint), False
 
 
+def _tag_write_has_content(write: AudioMetadataWrite) -> bool:
+    """True when at least one tag field would be written."""
+    return any(
+        (
+            write.title is not None,
+            write.artist is not None,
+            write.album is not None,
+            write.track_number is not None,
+            write.disc_number is not None,
+            write.genre is not None,
+            write.year is not None,
+            write.cover_art is not None,
+        )
+    )
+
+
+async def _track_cover_art(
+    track: Track,
+    storage: StorageService,
+) -> tuple[Optional[bytes], Optional[str]]:
+    """Fetch the track's cover image bytes through the storage backend."""
+    from ..storage.local import LocalStorage
+
+    stored = track.image_file
+    if stored is None:
+        return None, None
+    path = await storage.backend.retrieve(stored.storage_path)
+    if path is None:
+        return None, None
+    try:
+        return path.read_bytes(), stored.content_type
+    finally:
+        if not isinstance(storage.backend, LocalStorage):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+async def _apply_track_tags(
+    item: ArchiveItem,
+    path: Path,
+    temporary: bool,
+    workdir: Path,
+    storage: StorageService,
+    config: SonghiveConfig,
+) -> Path:
+    """
+    Stamp the database's canonical metadata onto a materialized track copy.
+
+    The database is authoritative for what the downloader saw in the app:
+    uploads edited after import, MusicBrainz-enriched fields and external
+    provider downloads without tags all end up with the DB's values. Fields
+    the DB does not know are left untouched in the file, and embedded cover
+    art is only added when the file carries none (original art is kept).
+
+    The original stored/library file is never modified: when ``path`` points
+    at real storage (a local backend or a non-temporary external-library
+    file) the tags are written to a copy inside ``workdir``. Failures are
+    logged and the untagged file is archived anyway.
+    """
+    if not config.downloads.write_tags:
+        return path
+
+    from ..models.base import get_session
+
+    async with get_session() as session:
+        track = await session.get(Track, item.ref)
+    if track is None:
+        return path
+
+    write = AudioMetadataWrite(
+        title=track.title,
+        artist=track.artist.name if track.artist is not None else None,
+        album=track.album.title if track.album is not None else None,
+        track_number=track.track_number,
+        disc_number=track.disc_number,
+        genre=track.genre,
+        year=track.release_year,
+    )
+
+    try:
+        existing = await asyncio.to_thread(extract_metadata, path)
+    except Exception:  # noqa: BLE001 — unparseable audio still gets archived
+        existing = None
+    if existing is not None and not existing.cover_art:
+        cover, cover_mime = await _track_cover_art(track, storage)
+        if cover:
+            write.cover_art = cover
+            write.cover_art_mime = cover_mime
+
+    if not _tag_write_has_content(write):
+        return path
+
+    if not temporary and path.parent != workdir:
+        # Real storage/library file: tag a private copy, never the original.
+        # (Fetch scratch files already living in ``workdir`` are tagged in place.)
+        tagged = workdir / f"{item.ref}{path.suffix or '.bin'}"
+        await asyncio.to_thread(shutil.copy2, str(path), str(tagged))
+        path = tagged
+
+    try:
+        await asyncio.to_thread(write_metadata, path, write)
+    except Exception as exc:  # noqa: BLE001 — tagging must not fail the item
+        logger.warning("Could not write tags into downloaded track %s: %s", item.ref, exc)
+    return path
+
+
 async def _materialize_remote(
     item: ArchiveItem,
     workdir: Path,
@@ -604,6 +713,7 @@ async def materialize_archive(
                 )
                 if temporary:
                     temporary_paths.append(path)
+                path = await _apply_track_tags(item, path, temporary, workdir, storage, config)
             elif item.kind == ITEM_KIND_REMOTE:
                 path, ext = await _materialize_remote(item, workdir, config)
             elif item.kind == ITEM_KIND_EPISODE:

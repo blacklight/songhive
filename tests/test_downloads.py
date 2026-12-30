@@ -4,6 +4,8 @@ materialization, the build task, and the periodic cleanup task.
 """
 
 import io
+import shutil
+import subprocess
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +15,7 @@ import pytest
 from sqlalchemy import select
 
 from songhive.models._enums import Visibility
+from songhive.models.album import Album
 from songhive.models.artist import Artist
 from songhive.models.download import DownloadArchive
 from songhive.models.notification import Notification
@@ -710,3 +713,277 @@ def test_archive_slot_semaphore(config, monkeypatch):
     assert third is not None
     _release_slot(second, "a2")
     _release_slot(third, "a3")
+
+
+# ---------------------------------------------------------------------------
+# Metadata tag stamping
+# ---------------------------------------------------------------------------
+
+
+def _make_mp3(
+    tmp_path: Path,
+    name: str = "sample.mp3",
+    *,
+    title: str = "",
+    artist: str = "",
+    album: str = "",
+    cover: bytes = b"",
+) -> Path:
+    """Generate a real MP3 (ffmpeg) and optionally stamp ID3 tags onto it."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg not available")
+    path = tmp_path / name
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1000:duration=0.5",
+            "-b:a",
+            "128k",
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-c:a",
+            "libmp3lame",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    from mutagen.id3 import APIC, TALB, TIT2, TPE1
+    from mutagen.mp3 import MP3
+
+    audio = MP3(str(path))
+    if audio.tags is None and (title or artist or album or cover):
+        audio.add_tags()
+    if title:
+        audio.tags["TIT2"] = TIT2(encoding=3, text=title)
+    if artist:
+        audio.tags["TPE1"] = TPE1(encoding=3, text=artist)
+    if album:
+        audio.tags["TALB"] = TALB(encoding=3, text=album)
+    if cover:
+        audio.tags["APIC"] = APIC(encoding=3, mime="image/png", type=3, desc="cover", data=cover)
+    audio.save()
+    return path
+
+
+def _extract_member(zip_path: Path, name: str, dest: Path) -> None:
+    with zipfile.ZipFile(zip_path) as archive, archive.open(name) as src, open(dest, "wb") as out:
+        shutil.copyfileobj(src, out)
+
+
+async def _tagged_track_fixture(
+    db_session,
+    regular_user,
+    dl_artist,
+    storage_service,
+    audio: Path,
+    *,
+    with_album: bool = True,
+    with_cover: bool = False,
+):
+    """Store ``audio`` as a track's file and give the track full DB metadata."""
+    stored = await storage_service.store_file(
+        db_session,
+        io.BytesIO(audio.read_bytes()),
+        "audio/mpeg",
+        owner_id=regular_user.id,
+        visibility=Visibility.PUBLIC.value,
+        original_filename="song.mp3",
+    )
+    db_session.add(stored)
+    await db_session.flush()
+
+    image_file = None
+    if with_cover:
+        image_file = await storage_service.store_file(
+            db_session,
+            io.BytesIO(b"\x89PNG\r\n\x1a\ndb-cover"),
+            "image/png",
+            owner_id=regular_user.id,
+            visibility=Visibility.PUBLIC.value,
+            original_filename="cover.png",
+        )
+        db_session.add(image_file)
+        await db_session.flush()
+
+    album = None
+    if with_album:
+        album = Album(title="Archive Album", artist_id=dl_artist.id, release_year=1999)
+        db_session.add(album)
+        await db_session.flush()
+
+    track = Track(
+        title="DB Title",
+        artist_id=dl_artist.id,
+        album_id=album.id if album else None,
+        track_number=3,
+        disc_number=1,
+        genre="Jazz",
+        release_year=1999,
+        audio_file_id=stored.id,
+        image_file_id=image_file.id if image_file else None,
+        owner_id=regular_user.id,
+        visibility=Visibility.PUBLIC.value,
+        duration=0.5,
+    )
+    db_session.add(track)
+    await db_session.commit()
+    return track
+
+
+@pytest.mark.asyncio
+async def test_materialize_track_stamps_db_tags(
+    db_session, regular_user, dl_artist, storage_service, config, tmp_path, initialized_db
+):
+    """Downloaded files carry the DB's canonical metadata, not stale file tags."""
+    audio = _make_mp3(tmp_path, title="Stale Title", artist="Stale Artist")
+    track = await _tagged_track_fixture(db_session, regular_user, dl_artist, storage_service, audio)
+
+    items = [{"kind": "track", "ref": track.id, "title": track.title, "artist": "Archive Artist"}]
+    zip_path, item_errors = await downloads_service.materialize_archive(storage_service, config, items, tmp_path)
+    assert item_errors == []
+
+    member_path = tmp_path / "member.mp3"
+    _extract_member(zip_path, "01 - Archive Artist - DB Title.mp3", member_path)
+
+    from mutagen.id3 import TALB, TDRC, TIT2, TRCK
+    from mutagen.mp3 import MP3
+
+    tags = MP3(str(member_path)).tags
+    assert tags["TIT2"].text == ["DB Title"]
+    assert tags["TPE1"].text == ["Archive Artist"]
+    assert tags["TALB"].text == ["Archive Album"]
+    assert tags["TRCK"].text == ["3"]
+    assert tags["TPOS"].text == ["1"]
+    assert tags["TCON"].text == ["Jazz"]
+    assert str(tags["TDRC"].text[0]) == "1999"
+    assert isinstance(tags["TIT2"], TIT2) and isinstance(tags["TALB"], TALB)
+    assert isinstance(tags["TDRC"], TDRC) and isinstance(tags["TRCK"], TRCK)
+
+
+@pytest.mark.asyncio
+async def test_materialize_external_track_gets_db_tags(
+    db_session, regular_user, dl_artist, storage_service, config, tmp_path, initialized_db
+):
+    """A tagless external-provider download is stamped with the DB metadata."""
+    from songhive.models.external_library import ExternalLibrary
+    from songhive.models.external_track import ExternalTrack
+    from songhive.models.library import Library
+
+    audio = _make_mp3(tmp_path)
+    data = audio.read_bytes()
+    library = Library(name="Ext Lib", owner_id=regular_user.id)
+    db_session.add(library)
+    await db_session.flush()
+    ext_lib = ExternalLibrary(
+        name="Ext",
+        provider_type="fake",
+        library_id=library.id,
+        created_by_id=regular_user.id,
+        config={"items": {"song.mp3": {"data": list(data), "mimetype": "audio/mpeg"}}},
+        capabilities={"read_bytes": True, "download": True},
+    )
+    db_session.add(ext_lib)
+    await db_session.flush()
+    ext_track = ExternalTrack(
+        track_id=None,
+        external_library_id=ext_lib.id,
+        provider_key="song.mp3",
+        provider_size=len(data),
+        provider_mime_type="audio/mpeg",
+        state="active",
+    )
+    db_session.add(ext_track)
+    await db_session.flush()
+    track = Track(
+        title="Provider Song",
+        artist_id=dl_artist.id,
+        track_number=7,
+        owner_id=regular_user.id,
+        visibility=Visibility.PUBLIC.value,
+        duration=0.5,
+        audio_mime_type="audio/mpeg",
+    )
+    db_session.add(track)
+    await db_session.flush()
+    ext_track.track_id = track.id
+    await db_session.commit()
+
+    items = [{"kind": "track", "ref": track.id, "title": track.title, "artist": "Archive Artist"}]
+    zip_path, item_errors = await downloads_service.materialize_archive(storage_service, config, items, tmp_path)
+    assert item_errors == []
+
+    member_path = tmp_path / "member.mp3"
+    _extract_member(zip_path, "01 - Archive Artist - Provider Song.mp3", member_path)
+
+    from mutagen.mp3 import MP3
+
+    tags = MP3(str(member_path)).tags
+    assert tags["TIT2"].text == ["Provider Song"]
+    assert tags["TPE1"].text == ["Archive Artist"]
+    assert tags["TRCK"].text == ["7"]
+
+
+@pytest.mark.asyncio
+async def test_materialize_track_embeds_missing_cover_art(
+    db_session, regular_user, dl_artist, storage_service, config, tmp_path, initialized_db
+):
+    """The track's cover image is embedded when the file carries no art."""
+    audio = _make_mp3(tmp_path)
+    track = await _tagged_track_fixture(db_session, regular_user, dl_artist, storage_service, audio, with_cover=True)
+
+    items = [{"kind": "track", "ref": track.id, "title": track.title, "artist": "Archive Artist"}]
+    zip_path, _ = await downloads_service.materialize_archive(storage_service, config, items, tmp_path)
+
+    member_path = tmp_path / "member.mp3"
+    _extract_member(zip_path, "01 - Archive Artist - DB Title.mp3", member_path)
+
+    from mutagen.mp3 import MP3
+
+    apic = MP3(str(member_path)).tags.getall("APIC")
+    assert len(apic) == 1
+    assert apic[0].data == b"\x89PNG\r\n\x1a\ndb-cover"
+    assert apic[0].mime == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_materialize_track_preserves_existing_cover_art(
+    db_session, regular_user, dl_artist, storage_service, config, tmp_path, initialized_db
+):
+    """Embedded art already in the file is not replaced by the DB image."""
+    original_cover = b"\xff\xd8\xff\xe0original-embedded"
+    audio = _make_mp3(tmp_path, cover=original_cover)
+    track = await _tagged_track_fixture(db_session, regular_user, dl_artist, storage_service, audio, with_cover=True)
+
+    items = [{"kind": "track", "ref": track.id, "title": track.title, "artist": "Archive Artist"}]
+    zip_path, _ = await downloads_service.materialize_archive(storage_service, config, items, tmp_path)
+
+    member_path = tmp_path / "member.mp3"
+    _extract_member(zip_path, "01 - Archive Artist - DB Title.mp3", member_path)
+
+    from mutagen.mp3 import MP3
+
+    apic = MP3(str(member_path)).tags.getall("APIC")
+    assert len(apic) == 1
+    assert apic[0].data == original_cover
+
+
+@pytest.mark.asyncio
+async def test_materialize_track_write_tags_disabled(
+    db_session, regular_user, dl_artist, storage_service, config, tmp_path, initialized_db
+):
+    """``downloads.write_tags = false`` archives the file bytes untouched."""
+    audio = _make_mp3(tmp_path, title="Stale Title", artist="Stale Artist")
+    track = await _tagged_track_fixture(db_session, regular_user, dl_artist, storage_service, audio)
+    config.downloads.write_tags = False
+
+    items = [{"kind": "track", "ref": track.id, "title": track.title, "artist": "Archive Artist"}]
+    zip_path, item_errors = await downloads_service.materialize_archive(storage_service, config, items, tmp_path)
+    assert item_errors == []
+    assert _zip_members(zip_path)["01 - Archive Artist - DB Title.mp3"] == audio.read_bytes()
